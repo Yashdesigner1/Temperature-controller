@@ -1,0 +1,106 @@
+#include <LiquidCrystal.h>
+
+// Initialize LCD: RS=2, E=3, D4=4, D5=5, D6=6, D7=7
+LiquidCrystal lcd(2, 3, 4, 5, 6, 7);
+
+// Hardware Pin Definitions
+const int ntcPin = A0;       // NTC sensor pin
+const int buzzerPin = 8;     // Low temp alarm buzzer
+const int pwmPwrPin = 9;     // PWM Heater LED pin (~ Pin 9)
+const int btnDownPin = A4;   // Setpoint DOWN button
+const int btnUpPin = A5;     // Setpoint UP button
+
+// NTC Thermistor Parameters
+const float SERIES_RESISTOR = 10000.0;     // 10k fixed resistor
+const float NOMINAL_RESISTANCE = 10000.0;  // 10k resistance at 25°C
+const float NOMINAL_TEMPERATURE = 25.0;   // 25°C baseline
+const float B_COEFFICIENT = 3950.0;        // Beta factor
+
+// Control Parameters
+float setpointTemp = 25.0; // Initial target temperature in °C
+float currentTempC = 0.0;
+int pwmValue = 0;          // PWM output (0 to 255)
+
+void setup() {
+  lcd.begin(16, 2);
+
+  pinMode(buzzerPin, OUTPUT);
+  pinMode(pwmPwrPin, OUTPUT);
+  
+  digitalWrite(buzzerPin, LOW);
+  analogWrite(pwmPwrPin, 0); // Start LED at 0 brightness
+
+  pinMode(btnUpPin, INPUT_PULLUP);
+  pinMode(btnDownPin, INPUT_PULLUP);
+
+  // Startup Screen
+  lcd.setCursor(0, 0);
+  lcd.print("PWM Temp Control");
+  lcd.setCursor(0, 1);
+  lcd.print("   LED Demo Mode");
+  delay(1500);
+  lcd.clear();
+}
+
+void loop() {
+  // 1. Read Pushbuttons on A5 & A4
+  if (digitalRead(btnUpPin) == LOW) {
+    setpointTemp += 1.0;
+    delay(200); // Debounce
+  }
+
+  if (digitalRead(btnDownPin) == LOW) {
+    setpointTemp -= 1.0;
+    delay(200); // Debounce
+  }
+
+  // 2. Read NTC Temperature
+  int rawADC = analogRead(ntcPin);
+  float resistance = SERIES_RESISTOR / ((1023.0 / rawADC) - 1.0);
+  float tempK = 1.0 / ((1.0 / (NOMINAL_TEMPERATURE + 273.15)) + 
+                (log(resistance / NOMINAL_RESISTANCE) / B_COEFFICIENT));
+  currentTempC = tempK - 273.15;
+
+  // 3. Proportional PWM Heating Logic
+  // Difference between target setpoint and actual temperature
+  float tempDiff = setpointTemp - currentTempC;
+
+  if (tempDiff > 0) {
+    // Temp is BELOW setpoint: Scale PWM brightness from 0 to 255
+    // Full power (255) if temp is 5.0°C or more below setpoint
+    pwmValue = map(constrain(tempDiff * 10, 0, 50), 0, 50, 0, 255);
+    analogWrite(pwmPwrPin, pwmValue); 
+    digitalWrite(buzzerPin, HIGH); // Buzzer alerts low temp
+  } 
+  else {
+    // Temp reached or exceeded setpoint: Turn OFF LED and Buzzer completely
+    pwmValue = 0;
+    analogWrite(pwmPwrPin, 0);
+    digitalWrite(buzzerPin, LOW);
+  }
+
+  // 4. Update 16x2 LCD Display
+  // Line 1: Current Temp & PWM %
+  lcd.setCursor(0, 0);
+  lcd.print("T:");
+  lcd.print(currentTempC, 1);
+  lcd.print((char)223);
+  lcd.print("C ");
+
+  // Show PWM brightness percentage on top-right
+  int pwmPercent = map(pwmValue, 0, 255, 0, 100);
+  lcd.setCursor(10, 0);
+  lcd.print("P:");
+  if(pwmPercent < 100) lcd.print(" ");
+  lcd.print(pwmPercent);
+  lcd.print("%");
+
+  // Line 2: Setpoint Target
+  lcd.setCursor(0, 1);
+  lcd.print("Set: ");
+  lcd.print(setpointTemp, 1);
+  lcd.print((char)223);
+  lcd.print("C    ");
+
+  delay(100);
+}
